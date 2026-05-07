@@ -31,6 +31,7 @@ import {
 import { fetchWithSsrFGuard } from "openclaw/plugin-sdk/ssrf-runtime";
 import WebSocket from "ws";
 import {
+  asObjectRecord,
   asFiniteNumber,
   captureOpenAIRealtimeWsClose,
   readRealtimeErrorDetail,
@@ -50,11 +51,14 @@ type OpenAIRealtimeVoice =
   | "shimmer"
   | "verse";
 
+type OpenAIRealtimeReasoningEffort = "minimal" | "low" | "medium" | "high";
+
 type OpenAIRealtimeVoiceProviderConfig = {
   apiKey?: string;
   model?: string;
   voice?: OpenAIRealtimeVoice;
   temperature?: number;
+  reasoningEffort?: OpenAIRealtimeReasoningEffort;
   vadThreshold?: number;
   silenceDurationMs?: number;
   prefixPaddingMs?: number;
@@ -68,6 +72,7 @@ type OpenAIRealtimeVoiceBridgeConfig = RealtimeVoiceBridgeCreateRequest & {
   model?: string;
   voice?: OpenAIRealtimeVoice;
   temperature?: number;
+  reasoningEffort?: OpenAIRealtimeReasoningEffort;
   vadThreshold?: number;
   silenceDurationMs?: number;
   prefixPaddingMs?: number;
@@ -109,16 +114,30 @@ type RealtimeSessionUpdate = {
       create_response: boolean;
     };
     temperature: number;
+    reasoning?: {
+      effort: OpenAIRealtimeReasoningEffort;
+    };
     input_audio_transcription?: { model: string };
     tools?: RealtimeVoiceTool[];
     tool_choice?: string;
   };
 };
 
+function normalizeReasoningEffort(value: unknown): OpenAIRealtimeReasoningEffort | undefined {
+  const normalized = trimToUndefined(value)?.toLowerCase();
+  return normalized === "minimal" ||
+    normalized === "low" ||
+    normalized === "medium" ||
+    normalized === "high"
+    ? normalized
+    : undefined;
+}
+
 function normalizeProviderConfig(
   config: RealtimeVoiceProviderConfig,
 ): OpenAIRealtimeVoiceProviderConfig {
   const raw = resolveOpenAIProviderConfigRecord(config);
+  const reasoning = asObjectRecord(raw?.reasoning);
   return {
     apiKey: normalizeResolvedSecretInputString({
       value: raw?.apiKey,
@@ -127,6 +146,7 @@ function normalizeProviderConfig(
     model: trimToUndefined(raw?.model),
     voice: trimToUndefined(raw?.voice) as OpenAIRealtimeVoice | undefined,
     temperature: asFiniteNumber(raw?.temperature),
+    reasoningEffort: normalizeReasoningEffort(raw?.reasoningEffort ?? reasoning?.effort),
     vadThreshold: asFiniteNumber(raw?.vadThreshold),
     silenceDurationMs: asFiniteNumber(raw?.silenceDurationMs),
     prefixPaddingMs: asFiniteNumber(raw?.prefixPaddingMs),
@@ -538,6 +558,7 @@ class OpenAIRealtimeVoiceBridge implements RealtimeVoiceBridge {
           create_response: cfg.autoRespondToAudio ?? true,
         },
         temperature: cfg.temperature ?? 0.8,
+        ...(cfg.reasoningEffort ? { reasoning: { effort: cfg.reasoningEffort } } : {}),
         ...(cfg.tools && cfg.tools.length > 0
           ? {
               tools: cfg.tools,
@@ -902,6 +923,7 @@ export function buildOpenAIRealtimeVoiceProvider(): RealtimeVoiceProviderPlugin 
         model: config.model,
         voice: config.voice,
         temperature: config.temperature,
+        reasoningEffort: config.reasoningEffort,
         vadThreshold: config.vadThreshold,
         silenceDurationMs: config.silenceDurationMs,
         prefixPaddingMs: config.prefixPaddingMs,

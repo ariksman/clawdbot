@@ -87,6 +87,9 @@ type SentRealtimeEvent = {
     turn_detection?: {
       create_response?: boolean;
     };
+    reasoning?: {
+      effort?: string;
+    };
   };
 };
 
@@ -323,6 +326,7 @@ describe("buildOpenAIRealtimeVoiceProvider", () => {
             model: "gpt-realtime-1.5",
             voice: "verse",
             temperature: 0.6,
+            reasoningEffort: "low",
             silenceDurationMs: 850,
             vadThreshold: 0.35,
           },
@@ -334,9 +338,64 @@ describe("buildOpenAIRealtimeVoiceProvider", () => {
       model: "gpt-realtime-1.5",
       voice: "verse",
       temperature: 0.6,
+      reasoningEffort: "low",
       silenceDurationMs: 850,
       vadThreshold: 0.35,
     });
+  });
+
+  it("normalizes nested realtime reasoning effort", () => {
+    const provider = buildOpenAIRealtimeVoiceProvider();
+    const resolved = provider.resolveConfig?.({
+      cfg: {} as never,
+      rawConfig: {
+        model: "gpt-realtime-2",
+        reasoning: {
+          effort: "LOW",
+        },
+      },
+    });
+
+    expect(resolved).toEqual({
+      model: "gpt-realtime-2",
+      reasoningEffort: "low",
+    });
+  });
+
+  it("sends configured reasoning effort in session updates", async () => {
+    const provider = buildOpenAIRealtimeVoiceProvider();
+    const bridge = provider.createBridge({
+      providerConfig: {
+        apiKey: "sk-test", // pragma: allowlist secret
+        model: "gpt-realtime-2",
+        reasoningEffort: "low",
+      },
+      instructions: "Be helpful.",
+      onAudio: vi.fn(),
+      onClearAudio: vi.fn(),
+    });
+    const connecting = bridge.connect();
+    const socket = FakeWebSocket.instances[0];
+    if (!socket) {
+      throw new Error("expected bridge to create a websocket");
+    }
+
+    socket.readyState = FakeWebSocket.OPEN;
+    socket.emit("open");
+    await Promise.resolve();
+
+    const [sessionUpdate] = parseSent(socket);
+    expect(sessionUpdate).toMatchObject({
+      type: "session.update",
+      session: {
+        reasoning: {
+          effort: "low",
+        },
+      },
+    });
+
+    socket.emit("message", Buffer.from(JSON.stringify({ type: "session.updated" })));
+    await connecting;
   });
 
   it("waits for session.updated before draining audio and firing onReady", async () => {
